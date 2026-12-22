@@ -1,0 +1,33 @@
+name: build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - run: gradle :app:assembleRelease
+      - name: Patch game APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download base -p '*.apk' -O base.apk
+          wget -q -O apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          java -jar apktool.jar d -s base.apk -o game
+          sed -i 's|</application>|<provider android:name="com.mod.Menu" android:authorities="com.mod.menu" android:exported="false"/></application>|' game/AndroidManifest.xml
+          unzip -q app/build/outputs/apk/release/*.apk 'lib/*' classes.dex -d mod
+          cp -r mod/lib/. game/lib/
+          java -jar apktool.jar b game -o unsigned.apk
+          mv mod/classes.dex classes4.dex
+          zip -q unsigned.apk classes4.dex
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -p 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias k -keyalg RSA -validity 10000 -dname CN=mod
+          $BT/apksigner sign --ks k.jks --ks-pass pass:android --out modded.apk aligned.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: modded-apk, path: modded.apk }
